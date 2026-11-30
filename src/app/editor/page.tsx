@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
+import toast, { Toaster } from 'react-hot-toast';
 import {
   Play,
   RotateCcw,
@@ -56,11 +57,18 @@ const Editor = dynamic(() => import('@monaco-editor/react'), {
   ),
 });
 
+export interface VirtualFolder {
+  id: string;
+  name: string;
+  isOpen: boolean;
+}
+
 export interface VirtualFile {
   id: string;
   name: string;
   content: string;
   language: string; // monaco language
+  folderId?: string; // Optional folder ID for nested files
   isDeletable?: boolean;
 }
 
@@ -235,6 +243,10 @@ int main() {
     }
     cout << endl;
 
+    // Tip: To read from the 'Input (stdin)' tab:
+    // string name;
+    // if (cin >> name) cout << "Input Received: " << name << endl;
+
     return 0;
 }
 `,
@@ -278,6 +290,10 @@ def solve():
     squares = [x**2 for x in range(1, 6)]
     print("Squares 1-5:", squares)
 
+    # Tip: To read from the 'Input (stdin)' tab:
+    # name = input()
+    # print(f"Input Received: {name}")
+
 if __name__ == "__main__":
     solve()
 `,
@@ -303,6 +319,11 @@ int main() {
 
     int a = 20, b = 30;
     printf("Sum: %d + %d = %d\\n", a, b, a + b);
+
+    // Tip: To read from the 'Input (stdin)' tab:
+    // char name[100];
+    // if (scanf("%99s", name) == 1) printf("Input Received: %s\\n", name);
+
     return 0;
 }
 `,
@@ -383,6 +404,10 @@ console.log("Active Curriculum:");
 courses.forEach((c, idx) => {
   console.log(\`[\${idx + 1}] \${c.name} -> \${c.tier}\`);
 });
+
+// Tip: To read from the 'Input (stdin)' tab in JavaScript:
+// const name = readline() || prompt() || "Developer";
+// console.log(\`Hello, \${name}!\`);
 `,
       },
     ],
@@ -416,33 +441,77 @@ function getFileIcon(filename: string) {
   return <FileText className="w-3.5 h-3.5 text-neutral-400" />;
 }
 
-export default function CodeEditorPage() {
-  const [selectedPreset, setSelectedPreset] = useState<ProjectPreset>(PROJECT_PRESETS[0]);
-  const [files, setFiles] = useState<VirtualFile[]>(PROJECT_PRESETS[0].files);
-  const [activeFileId, setActiveFileId] = useState<string>(PROJECT_PRESETS[0].files[0].id);
+const STORAGE_KEY = 'sabbir_editor_workspace_v1';
 
-  // File explorer controls
+// Synchronously restore initial workspace from localStorage to prevent 1-frame HTML flicker/buffering on reload
+function getInitialWorkspace() {
+  if (typeof window !== 'undefined') {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        const preset =
+          PROJECT_PRESETS.find((p) => p.id === parsed.presetId) || PROJECT_PRESETS[0];
+        const files: VirtualFile[] =
+          Array.isArray(parsed.files) && parsed.files.length > 0
+            ? parsed.files
+            : preset.files;
+        const folders: VirtualFolder[] = Array.isArray(parsed.folders)
+          ? parsed.folders
+          : [];
+        const activeFileId =
+          parsed.activeFileId && files.some((f) => f.id === parsed.activeFileId)
+            ? parsed.activeFileId
+            : files[0]?.id || preset.files[0].id;
+        const stdin = typeof parsed.stdin === 'string' ? parsed.stdin : '';
+        const activeTab: 'preview' | 'output' | 'stdin' =
+          parsed.activeTab || (preset.category === 'web' ? 'preview' : 'output');
+
+        return { preset, files, folders, activeFileId, stdin, activeTab };
+      }
+    } catch (err) {
+      console.error('Failed to parse saved workspace:', err);
+    }
+  }
+
+  return {
+    preset: PROJECT_PRESETS[0],
+    files: PROJECT_PRESETS[0].files,
+    folders: [] as VirtualFolder[],
+    activeFileId: PROJECT_PRESETS[0].files[0].id,
+    stdin: '',
+    activeTab: 'preview' as 'preview' | 'output' | 'stdin',
+  };
+}
+
+export default function CodeEditorPage() {
+  const initial = useMemo(() => getInitialWorkspace(), []);
+
+  const [selectedPreset, setSelectedPreset] = useState<ProjectPreset>(initial.preset);
+  const [files, setFiles] = useState<VirtualFile[]>(initial.files);
+  const [folders, setFolders] = useState<VirtualFolder[]>(initial.folders);
+  const [activeFileId, setActiveFileId] = useState<string>(initial.activeFileId);
+  const [activeTab, setActiveTab] = useState<'preview' | 'output' | 'stdin'>(initial.activeTab);
+  const [stdin, setStdin] = useState<string>(initial.stdin);
+  const [isLoadedFromStorage, setIsLoadedFromStorage] = useState(true);
+
+  // File & Folder explorer controls
   const [isExplorerOpen, setIsExplorerOpen] = useState(true);
   const [isCreatingFile, setIsCreatingFile] = useState(false);
   const [newFileName, setNewFileName] = useState('');
+  const [creatingFileInFolderId, setCreatingFileInFolderId] = useState<string | null>(null);
+
+  // Folder management state
+  const [isCreatingFolder, setIsCreatingFolder] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
 
   // Mobile View Switcher: 'code' | 'preview'
   const [mobileTab, setMobileTab] = useState<'code' | 'preview'>('code');
 
-  // Auto-close explorer drawer on mobile on initial load
-  useEffect(() => {
-    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
-      setIsExplorerOpen(false);
-    }
-  }, []);
-
-  // Right pane tab: 'output' | 'preview' | 'stdin'
-  const [activeTab, setActiveTab] = useState<'preview' | 'output' | 'stdin'>('preview');
   const [previewDevice, setPreviewDevice] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
   const [previewKey, setPreviewKey] = useState(0);
 
   // Compiler state
-  const [stdin, setStdin] = useState('');
   const [output, setOutput] = useState('');
   const [errorOutput, setErrorOutput] = useState('');
   const [isRunning, setIsRunning] = useState(false);
@@ -453,8 +522,34 @@ export default function CodeEditorPage() {
   const [outputCopied, setOutputCopied] = useState(false);
   const [runningElapsed, setRunningElapsed] = useState(0);
 
+  // Auto-close explorer drawer on mobile on initial load
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setIsExplorerOpen(false);
+    }
+  }, []);
+
+  // Save workspace state to localStorage whenever files/folders/preset change
+  useEffect(() => {
+    if (!isLoadedFromStorage) return;
+    try {
+      const stateToSave = {
+        presetId: selectedPreset.id,
+        files,
+        folders,
+        activeFileId,
+        stdin,
+        activeTab,
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(stateToSave));
+    } catch (err) {
+      console.error('Failed to save workspace to localStorage:', err);
+    }
+  }, [files, folders, selectedPreset, activeFileId, stdin, activeTab, isLoadedFromStorage]);
+
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const newFileInputRef = useRef<HTMLInputElement>(null);
+  const newFolderInputRef = useRef<HTMLInputElement>(null);
 
   const activeFile = useMemo(() => {
     return files.find((f) => f.id === activeFileId) || files[0];
@@ -464,6 +559,7 @@ export default function CodeEditorPage() {
   const handlePresetChange = (preset: ProjectPreset) => {
     setSelectedPreset(preset);
     setFiles(preset.files);
+    setFolders([]);
     setActiveFileId(preset.files[0].id);
     setOutput('');
     setErrorOutput('');
@@ -508,12 +604,18 @@ export default function CodeEditorPage() {
     };
   }, [isRunning]);
 
-  // Auto focus input when creating file
+  // Auto focus input when creating file or folder
   useEffect(() => {
     if (isCreatingFile) {
       setTimeout(() => newFileInputRef.current?.focus(), 100);
     }
   }, [isCreatingFile]);
+
+  useEffect(() => {
+    if (isCreatingFolder) {
+      setTimeout(() => newFolderInputRef.current?.focus(), 100);
+    }
+  }, [isCreatingFolder]);
 
   const updateCurrentFileContent = (newContent: string) => {
     setFiles((prev) =>
@@ -521,15 +623,167 @@ export default function CodeEditorPage() {
     );
   };
 
-  const handleCreateFile = () => {
-    const trimmed = newFileName.trim();
+  // Create a new folder
+  const handleCreateFolder = () => {
+    const trimmed = newFolderName.trim().replace(/[\\/]/g, '');
     if (!trimmed) {
-      setIsCreatingFile(false);
+      setIsCreatingFolder(false);
       return;
     }
 
-    if (files.some((f) => f.name.toLowerCase() === trimmed.toLowerCase())) {
-      alert('A file with this name already exists.');
+    if (folders.some((f) => f.name.toLowerCase() === trimmed.toLowerCase())) {
+      toast.error('A folder with this name already exists.', {
+        style: { background: '#1e1e1e', color: '#fff', border: '1px solid #3c3c3c' },
+      });
+      return;
+    }
+
+    const newFolder: VirtualFolder = {
+      id: 'folder-' + Date.now(),
+      name: trimmed,
+      isOpen: true,
+    };
+
+    setFolders((prev) => [...prev, newFolder]);
+    setNewFolderName('');
+    setIsCreatingFolder(false);
+    toast.success(`Folder "${trimmed}" created`, {
+      style: { background: '#1e1e1e', color: '#fff', border: '1px solid #3c3c3c' },
+      duration: 2000,
+    });
+  };
+
+  const toggleFolder = (folderId: string) => {
+    setFolders((prev) =>
+      prev.map((f) => (f.id === folderId ? { ...f, isOpen: !f.isOpen } : f)),
+    );
+  };
+
+  // Perform actual folder deletion
+  const performDeleteFolder = (folderId: string) => {
+    const folder = folders.find((f) => f.id === folderId);
+    setFolders((prev) => prev.filter((f) => f.id !== folderId));
+    const remainingFiles = files.filter((f) => f.folderId !== folderId);
+    if (remainingFiles.length === 0) {
+      const fallbackFile: VirtualFile = {
+        id: 'file-' + Date.now(),
+        name: 'index.js',
+        content: '// Welcome\n',
+        language: 'javascript',
+        isDeletable: true,
+      };
+      setFiles([fallbackFile]);
+      setActiveFileId(fallbackFile.id);
+    } else {
+      setFiles(remainingFiles);
+      if (!remainingFiles.some((f) => f.id === activeFileId)) {
+        setActiveFileId(remainingFiles[0].id);
+      }
+    }
+    toast.success(`Folder "${folder?.name || ''}" deleted.`, {
+      style: { background: '#1e1e1e', color: '#fff', border: '1px solid #3c3c3c' },
+      duration: 2000,
+    });
+  };
+
+  // Delete folder confirmation with styled react-hot-toast modal
+  const handleDeleteFolder = (e: React.MouseEvent, folderId: string) => {
+    e.stopPropagation();
+    const folder = folders.find((f) => f.id === folderId);
+    const filesInFolder = files.filter((f) => f.folderId === folderId);
+
+    if (filesInFolder.length === 0) {
+      performDeleteFolder(folderId);
+      return;
+    }
+
+    toast(
+      (t) => (
+        <div className="flex flex-col space-y-2.5 text-xs font-sans max-w-sm">
+          <div className="flex items-start space-x-2">
+            <AlertCircle className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold text-white">Delete folder &quot;{folder?.name}&quot;?</p>
+              <p className="text-neutral-400 text-[11px] mt-0.5 leading-normal">
+                This will delete the folder and all {filesInFolder.length} file(s) inside it.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center justify-end space-x-2 pt-1 border-t border-neutral-800">
+            <button
+              onClick={() => toast.dismiss(t.id)}
+              className="px-2.5 py-1 rounded bg-neutral-800 hover:bg-neutral-700 text-neutral-300 text-[11px] transition-colors"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={() => {
+                toast.dismiss(t.id);
+                performDeleteFolder(folderId);
+              }}
+              className="px-3 py-1 rounded bg-red-600 hover:bg-red-500 text-white font-semibold text-[11px] transition-colors shadow-sm"
+            >
+              Delete
+            </button>
+          </div>
+        </div>
+      ),
+      {
+        duration: 8000,
+        style: {
+          background: '#181818',
+          color: '#fff',
+          border: '1px solid #3c3c3c',
+          borderRadius: '12px',
+          boxShadow: '0 20px 40px rgba(0,0,0,0.6)',
+        },
+      },
+    );
+  };
+
+  // Create a file (supports targetFolderId or path with slash)
+  const handleCreateFile = () => {
+    let trimmed = newFileName.trim();
+    if (!trimmed) {
+      setIsCreatingFile(false);
+      setCreatingFileInFolderId(null);
+      return;
+    }
+
+    let targetFolderId = creatingFileInFolderId;
+
+    // Support "folder/filename.ext" path in new file input
+    if (trimmed.includes('/')) {
+      const parts = trimmed.split('/').filter(Boolean);
+      if (parts.length > 1) {
+        const folderName = parts[0];
+        trimmed = parts.slice(1).join('/');
+
+        let existingFolder = folders.find(
+          (f) => f.name.toLowerCase() === folderName.toLowerCase(),
+        );
+        if (!existingFolder) {
+          existingFolder = {
+            id: 'folder-' + Date.now(),
+            name: folderName,
+            isOpen: true,
+          };
+          setFolders((prev) => [...prev, existingFolder!]);
+        }
+        targetFolderId = existingFolder.id;
+      }
+    }
+
+    if (
+      files.some(
+        (f) =>
+          f.folderId === (targetFolderId || undefined) &&
+          f.name.toLowerCase() === trimmed.toLowerCase(),
+      )
+    ) {
+      toast.error('A file with this name already exists in this location.', {
+        style: { background: '#1e1e1e', color: '#fff', border: '1px solid #3c3c3c' },
+      });
       return;
     }
 
@@ -539,6 +793,7 @@ export default function CodeEditorPage() {
       name: trimmed,
       language: newLang,
       content: '',
+      folderId: targetFolderId || undefined,
       isDeletable: true,
     };
 
@@ -546,34 +801,105 @@ export default function CodeEditorPage() {
     setActiveFileId(newFile.id);
     setNewFileName('');
     setIsCreatingFile(false);
+    setCreatingFileInFolderId(null);
+    toast.success(`Created ${trimmed}`, {
+      style: { background: '#1e1e1e', color: '#fff', border: '1px solid #3c3c3c' },
+      duration: 2000,
+    });
   };
 
   const handleDeleteFile = (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
     if (files.length <= 1) {
-      alert('You must have at least one file in the project.');
+      toast.error('You must have at least one file in the project.', {
+        style: { background: '#1e1e1e', color: '#fff', border: '1px solid #3c3c3c' },
+      });
       return;
     }
+    const targetFile = files.find((f) => f.id === id);
     const remaining = files.filter((f) => f.id !== id);
     setFiles(remaining);
     if (activeFileId === id) {
       setActiveFileId(remaining[0].id);
     }
+    toast.success(`Deleted ${targetFile?.name || 'file'}`, {
+      style: { background: '#1e1e1e', color: '#fff', border: '1px solid #3c3c3c' },
+      duration: 2000,
+    });
   };
 
-  const handleResetProject = () => {
+  // Perform actual project reset
+  const performResetProject = () => {
     setFiles(selectedPreset.files);
+    setFolders([]);
     setActiveFileId(selectedPreset.files[0].id);
     setOutput('');
     setErrorOutput('');
     setExitCode(null);
     setExecutionTime(null);
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+    } catch {}
+    toast.success('Project reset to original files.', {
+      style: { background: '#1e1e1e', color: '#fff', border: '1px solid #3c3c3c' },
+      duration: 2000,
+    });
+  };
+
+  // Reset project confirmation with styled react-hot-toast modal
+  const handleResetProject = () => {
+    toast(
+      (t) => (
+        <div className="flex flex-col space-y-2.5 text-xs font-sans max-w-sm">
+          <div className="flex items-start space-x-2">
+            <AlertCircle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold text-white">Reset this project?</p>
+              <p className="text-neutral-400 text-[11px] mt-0.5 leading-normal">
+                All custom files and folders will be reset to the original preset.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center justify-end space-x-2 pt-1 border-t border-neutral-800">
+            <button
+              onClick={() => toast.dismiss(t.id)}
+              className="px-2.5 py-1 rounded bg-neutral-800 hover:bg-neutral-700 text-neutral-300 text-[11px] transition-colors"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={() => {
+                toast.dismiss(t.id);
+                performResetProject();
+              }}
+              className="px-3 py-1 rounded bg-orange-600 hover:bg-orange-500 text-white font-semibold text-[11px] transition-colors shadow-sm"
+            >
+              Reset
+            </button>
+          </div>
+        </div>
+      ),
+      {
+        duration: 8000,
+        style: {
+          background: '#181818',
+          color: '#fff',
+          border: '1px solid #3c3c3c',
+          borderRadius: '12px',
+          boxShadow: '0 20px 40px rgba(0,0,0,0.6)',
+        },
+      },
+    );
   };
 
   const handleCopyCode = async () => {
     if (!activeFile) return;
     await navigator.clipboard.writeText(activeFile.content);
     setCopied(true);
+    toast.success(`Copied ${activeFile.name} code`, {
+      style: { background: '#1e1e1e', color: '#fff', border: '1px solid #3c3c3c' },
+      duration: 2000,
+    });
     setTimeout(() => setCopied(false), 2000);
   };
 
@@ -582,7 +908,37 @@ export default function CodeEditorPage() {
     if (!textToCopy) return;
     await navigator.clipboard.writeText(textToCopy);
     setOutputCopied(true);
+    toast.success('Output copied to clipboard', {
+      style: { background: '#1e1e1e', color: '#fff', border: '1px solid #3c3c3c' },
+      duration: 2000,
+    });
     setTimeout(() => setOutputCopied(false), 2000);
+  };
+
+  // Load sample code for reading stdin according to current language
+  const handleLoadInputExample = () => {
+    const lang = activeFile.language;
+    if (!stdin) {
+      setStdin('Sabbir');
+    }
+    let exampleCode = '';
+    if (lang === 'javascript') {
+      exampleCode = `// JavaScript (Node.js) - Standard Input Example\n// You can use readline(), prompt(), input(), or stdin\nconst name = readline() || "World";\nconsole.log("Hello, " + name + "!");\nconsole.log("Input received successfully: " + name);\n`;
+    } else if (lang === 'python') {
+      exampleCode = `# Python 3 - Standard Input Example\nname = input()\nprint(f"Hello, {name}!")\nprint(f"Input received successfully: {name}")\n`;
+    } else if (lang === 'cpp') {
+      exampleCode = `#include <iostream>\n#include <string>\n\nusing namespace std;\n\nint main() {\n    string name;\n    if (cin >> name) {\n        cout << "Hello, " << name << "!" << endl;\n        cout << "Input received successfully: " << name << endl;\n    } else {\n        cout << "No input provided in stdin tab." << endl;\n    }\n    return 0;\n}\n`;
+    } else if (lang === 'c') {
+      exampleCode = `#include <stdio.h>\n\nint main() {\n    char name[100];\n    if (scanf("%99s", name) == 1) {\n        printf("Hello, %s!\\n", name);\n        printf("Input received successfully: %s\\n", name);\n    } else {\n        printf("No input provided in stdin tab.\\n");\n    }\n    return 0;\n}\n`;
+    } else if (lang === 'go') {
+      exampleCode = `package main\n\nimport "fmt"\n\nfunc main() {\n    var name string\n    fmt.Scan(&name)\n    fmt.Printf("Hello, %s!\\n", name)\n    fmt.Printf("Input received successfully: %s\\n", name)\n}\n`;
+    } else if (lang === 'rust') {
+      exampleCode = `use std::io::{self, Read};\n\nfn main() {\n    let mut input = String::new();\n    io::stdin().read_to_string(&mut input).unwrap();\n    let name = input.trim();\n    println!("Hello, {}!", name);\n    println!("Input received successfully: {}", name);\n}\n`;
+    } else {
+      exampleCode = `// Custom Input Example\nconsole.log("Received: " + stdin);\n`;
+    }
+
+    updateCurrentFileContent(exampleCode);
   };
 
   // Compile / Run Code Function
@@ -643,11 +999,17 @@ export default function CodeEditorPage() {
     }
   };
 
-  // Build Bundled HTML for the Live Browser Preview
+  // Build Bundled HTML for the Live Browser Preview (aggregates all CSS and JS across all folders)
   const bundledHtml = useMemo(() => {
     const htmlFile = files.find((f) => f.name.endsWith('.html'))?.content || '<h1>No HTML File</h1>';
-    const cssFile = files.find((f) => f.name.endsWith('.css'))?.content || '';
-    const jsFile = files.find((f) => f.name.endsWith('.js') && !f.name.endsWith('.json'))?.content || '';
+    const allCss = files
+      .filter((f) => f.name.endsWith('.css'))
+      .map((f) => `/* ${f.name} */\n${f.content}`)
+      .join('\n\n');
+    const allJs = files
+      .filter((f) => f.name.endsWith('.js') && !f.name.endsWith('.json'))
+      .map((f) => `// ${f.name}\n${f.content}`)
+      .join('\n\n');
 
     // Clean body and strip external script/link tags so the browser preview doesn't trigger 404 network requests
     let bodyContent = htmlFile.replace(/<!DOCTYPE html>|<html[\s\S]*?<body[^>]*>|<\/body>[\s\S]*?<\/html>/gi, '');
@@ -660,13 +1022,13 @@ export default function CodeEditorPage() {
         <head>
           <meta charset="utf-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-          <style>${cssFile}</style>
+          <style>${allCss}</style>
         </head>
         <body>
           ${bodyContent}
           <script>
             try {
-              ${jsFile}
+              ${allJs}
             } catch (err) {
               console.error(err);
             }
@@ -696,6 +1058,31 @@ export default function CodeEditorPage() {
     <div className="flex flex-col h-[calc(100vh-4rem)] bg-[#181818] text-neutral-100 overflow-hidden font-sans select-none relative">
       {/* 15s Periodic Minimal Course Discount Toast */}
       <EditorDiscountToast />
+
+      {/* React Hot Toast Notifications & Modals */}
+      <Toaster
+        position="top-center"
+        toastOptions={{
+          style: {
+            background: '#181818',
+            color: '#fff',
+            border: '1px solid #3c3c3c',
+            fontSize: '12px',
+          },
+          success: {
+            iconTheme: {
+              primary: '#f97316',
+              secondary: '#fff',
+            },
+          },
+          error: {
+            iconTheme: {
+              primary: '#ef4444',
+              secondary: '#fff',
+            },
+          },
+        }}
+      />
 
       {/* Top VS Code Control Bar */}
       <div className="h-12 border-b border-[#2b2b2b] bg-[#1f1f1f] px-2 sm:px-3 flex items-center justify-between gap-1.5 sm:gap-2 flex-shrink-0 z-10 select-none">
@@ -880,17 +1267,35 @@ export default function CodeEditorPage() {
                   <FolderOpen className="w-3.5 h-3.5 text-primary" />
                   <span>Files & Explorer</span>
                 </span>
-                <div className="flex items-center space-x-1">
+                <div className="flex items-center space-x-0.5">
+                  {/* New File button */}
                   <button
-                    onClick={() => setIsCreatingFile(true)}
-                    title="New File"
-                    className="p-1.5 rounded hover:bg-neutral-800 hover:text-white transition-colors"
+                    onClick={() => {
+                      setCreatingFileInFolderId(null);
+                      setIsCreatingFolder(false);
+                      setIsCreatingFile(true);
+                    }}
+                    title="New File (Root)"
+                    className="p-1.5 rounded hover:bg-neutral-800 text-neutral-400 hover:text-white transition-colors"
                   >
                     <FilePlus className="w-4 h-4" />
                   </button>
+                  {/* New Folder button */}
+                  <button
+                    onClick={() => {
+                      setIsCreatingFile(false);
+                      setCreatingFileInFolderId(null);
+                      setIsCreatingFolder(true);
+                    }}
+                    title="New Folder"
+                    className="p-1.5 rounded hover:bg-neutral-800 text-neutral-400 hover:text-amber-400 transition-colors"
+                  >
+                    <FolderPlus className="w-4 h-4" />
+                  </button>
+                  {/* Close Explorer button */}
                   <button
                     onClick={() => setIsExplorerOpen(false)}
-                    title="Close"
+                    title="Close Explorer"
                     className="p-1.5 rounded hover:bg-neutral-800 text-neutral-400 hover:text-white transition-colors"
                   >
                     <X className="w-4 h-4" />
@@ -898,45 +1303,38 @@ export default function CodeEditorPage() {
                 </div>
               </div>
 
-              {/* File List */}
+              {/* File & Folder List */}
               <div className="flex-1 overflow-y-auto py-2">
-                <div className="px-3 py-1 text-[10px] text-neutral-500 font-mono uppercase tracking-wider">
-                  {selectedPreset.name.split(' ')[0]} Project
+                <div className="px-3 py-1 text-[10px] text-neutral-500 font-mono uppercase tracking-wider flex items-center justify-between">
+                  <span>{selectedPreset.name.split(' ')[0]} Project</span>
+                  <span className="text-[9px] text-neutral-600 font-normal">
+                    {folders.length} {folders.length === 1 ? 'folder' : 'folders'}, {files.length} {files.length === 1 ? 'file' : 'files'}
+                  </span>
                 </div>
 
-                {files.map((file) => {
-                  const isActive = file.id === activeFileId;
-                  return (
-                    <div
-                      key={file.id}
-                      onClick={() => handleSelectFile(file.id)}
-                      className={`group px-3 py-2 flex items-center justify-between text-xs cursor-pointer font-mono transition-colors ${
-                        isActive
-                          ? 'bg-[#37373d] text-white border-l-2 border-primary font-semibold'
-                          : 'text-neutral-400 hover:bg-[#2a2d2e] hover:text-neutral-200'
-                      }`}
-                    >
-                      <div className="flex items-center space-x-2 truncate">
-                        {getFileIcon(file.name)}
-                        <span className="truncate">{file.name}</span>
-                      </div>
+                {/* Inline Input for New Folder Creation */}
+                {isCreatingFolder && (
+                  <div className="px-3 py-1.5 flex items-center space-x-1.5 bg-[#252526] border-y border-amber-400/30">
+                    <FolderPlus className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+                    <input
+                      ref={newFolderInputRef}
+                      type="text"
+                      value={newFolderName}
+                      onChange={(e) => setNewFolderName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleCreateFolder();
+                        if (e.key === 'Escape') setIsCreatingFolder(false);
+                      }}
+                      onBlur={handleCreateFolder}
+                      placeholder="Folder name (e.g. components)..."
+                      className="w-full bg-neutral-900 border border-amber-400/50 text-white text-xs font-mono px-2 py-0.5 rounded focus:outline-none"
+                    />
+                  </div>
+                )}
 
-                      {file.isDeletable && (
-                        <button
-                          onClick={(e) => handleDeleteFile(e, file.id)}
-                          title="Delete file"
-                          className="opacity-70 lg:opacity-0 group-hover:opacity-100 hover:text-red-400 p-1 transition-opacity"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-
-                {/* Inline Input for New File Creation */}
-                {isCreatingFile && (
-                  <div className="px-3 py-2 flex items-center space-x-1.5 bg-[#252526]">
+                {/* Inline Input for Root File Creation */}
+                {isCreatingFile && !creatingFileInFolderId && (
+                  <div className="px-3 py-1.5 flex items-center space-x-1.5 bg-[#252526] border-y border-primary/30">
                     <FilePlus className="w-3.5 h-3.5 text-primary flex-shrink-0" />
                     <input
                       ref={newFileInputRef}
@@ -945,14 +1343,167 @@ export default function CodeEditorPage() {
                       onChange={(e) => setNewFileName(e.target.value)}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') handleCreateFile();
-                        if (e.key === 'Escape') setIsCreatingFile(false);
+                        if (e.key === 'Escape') {
+                          setIsCreatingFile(false);
+                          setCreatingFileInFolderId(null);
+                        }
                       }}
                       onBlur={handleCreateFile}
-                      placeholder="e.g. style.css"
-                      className="w-full bg-neutral-900 border border-primary/50 text-white text-xs font-mono px-2 py-1 rounded focus:outline-none"
+                      placeholder="File name (e.g. app.js or src/app.js)..."
+                      className="w-full bg-neutral-900 border border-primary/50 text-white text-xs font-mono px-2 py-0.5 rounded focus:outline-none"
                     />
                   </div>
                 )}
+
+                {/* FOLDERS SECTION */}
+                {folders.map((folder) => {
+                  const folderFiles = files.filter((f) => f.folderId === folder.id);
+                  return (
+                    <div key={folder.id} className="select-none mb-0.5">
+                      {/* Folder Header Row */}
+                      <div
+                        onClick={() => toggleFolder(folder.id)}
+                        className="group px-3 py-1.5 flex items-center justify-between text-xs cursor-pointer font-mono text-neutral-300 hover:bg-[#2a2d2e] transition-colors"
+                      >
+                        <div className="flex items-center space-x-1.5 truncate">
+                          {folder.isOpen ? (
+                            <ChevronDown className="w-3.5 h-3.5 text-neutral-400 flex-shrink-0" />
+                          ) : (
+                            <ChevronRight className="w-3.5 h-3.5 text-neutral-400 flex-shrink-0" />
+                          )}
+                          {folder.isOpen ? (
+                            <FolderOpen className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+                          ) : (
+                            <Folder className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+                          )}
+                          <span className="font-semibold text-neutral-200 truncate">{folder.name}</span>
+                          <span className="text-[10px] text-neutral-500 font-normal">({folderFiles.length})</span>
+                        </div>
+
+                        {/* Folder Action Buttons */}
+                        <div className="flex items-center space-x-0.5 opacity-80 lg:opacity-0 group-hover:opacity-100 transition-opacity">
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (!folder.isOpen) toggleFolder(folder.id);
+                              setCreatingFileInFolderId(folder.id);
+                              setIsCreatingFolder(false);
+                              setIsCreatingFile(true);
+                            }}
+                            title={`New file in ${folder.name}`}
+                            className="p-1 rounded hover:bg-neutral-700 text-neutral-400 hover:text-white"
+                          >
+                            <FilePlus className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={(e) => handleDeleteFolder(e, folder.id)}
+                            title={`Delete folder "${folder.name}"`}
+                            className="p-1 rounded hover:bg-neutral-700 text-neutral-400 hover:text-red-400"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Files inside this folder */}
+                      {folder.isOpen && (
+                        <div className="pl-5 border-l border-neutral-800/60 ml-4 space-y-0.5 my-0.5">
+                          {folderFiles.length === 0 && !isCreatingFile && (
+                            <div className="px-2 py-1 text-[11px] text-neutral-600 font-mono italic">
+                              Folder is empty
+                            </div>
+                          )}
+
+                          {folderFiles.map((file) => {
+                            const isActive = file.id === activeFileId;
+                            return (
+                              <div
+                                key={file.id}
+                                onClick={() => handleSelectFile(file.id)}
+                                className={`group px-2.5 py-1.5 flex items-center justify-between text-xs cursor-pointer font-mono transition-colors rounded-l ${
+                                  isActive
+                                    ? 'bg-[#37373d] text-white border-l-2 border-primary font-semibold'
+                                    : 'text-neutral-400 hover:bg-[#2a2d2e] hover:text-neutral-200'
+                                }`}
+                              >
+                                <div className="flex items-center space-x-2 truncate">
+                                  {getFileIcon(file.name)}
+                                  <span className="truncate">{file.name}</span>
+                                </div>
+
+                                {file.isDeletable && (
+                                  <button
+                                    onClick={(e) => handleDeleteFile(e, file.id)}
+                                    title="Delete file"
+                                    className="opacity-70 lg:opacity-0 group-hover:opacity-100 hover:text-red-400 p-1 transition-opacity"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
+
+                          {/* Inline Input for New File inside this folder */}
+                          {isCreatingFile && creatingFileInFolderId === folder.id && (
+                            <div className="px-2.5 py-1 flex items-center space-x-1.5 bg-[#252526] rounded-l border-l-2 border-primary">
+                              <FilePlus className="w-3.5 h-3.5 text-primary flex-shrink-0" />
+                              <input
+                                ref={newFileInputRef}
+                                type="text"
+                                value={newFileName}
+                                onChange={(e) => setNewFileName(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') handleCreateFile();
+                                  if (e.key === 'Escape') {
+                                    setIsCreatingFile(false);
+                                    setCreatingFileInFolderId(null);
+                                  }
+                                }}
+                                onBlur={handleCreateFile}
+                                placeholder="e.g. Card.jsx"
+                                className="w-full bg-neutral-900 border border-primary/50 text-white text-xs font-mono px-2 py-0.5 rounded focus:outline-none"
+                              />
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {/* ROOT LEVEL FILES */}
+                {files
+                  .filter((f) => !f.folderId)
+                  .map((file) => {
+                    const isActive = file.id === activeFileId;
+                    return (
+                      <div
+                        key={file.id}
+                        onClick={() => handleSelectFile(file.id)}
+                        className={`group px-3 py-1.5 flex items-center justify-between text-xs cursor-pointer font-mono transition-colors ${
+                          isActive
+                            ? 'bg-[#37373d] text-white border-l-2 border-primary font-semibold'
+                            : 'text-neutral-400 hover:bg-[#2a2d2e] hover:text-neutral-200'
+                        }`}
+                      >
+                        <div className="flex items-center space-x-2 truncate">
+                          {getFileIcon(file.name)}
+                          <span className="truncate">{file.name}</span>
+                        </div>
+
+                        {file.isDeletable && (
+                          <button
+                            onClick={(e) => handleDeleteFile(e, file.id)}
+                            title="Delete file"
+                            className="opacity-70 lg:opacity-0 group-hover:opacity-100 hover:text-red-400 p-1 transition-opacity"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
               </div>
             </div>
           </>
@@ -977,22 +1528,29 @@ export default function CodeEditorPage() {
             )}
             {files.map((file) => {
               const isActive = file.id === activeFileId;
+              const folder = folders.find((f) => f.id === file.folderId);
               return (
                 <div
                   key={file.id}
                   onClick={() => setActiveFileId(file.id)}
-                  className={`flex items-center space-x-2 px-3 py-1.5 text-xs font-mono cursor-pointer border-r border-[#1e1e1e] transition-colors ${
+                  title={folder ? `${folder.name}/${file.name}` : file.name}
+                  className={`flex items-center space-x-1.5 px-3 py-1.5 text-xs font-mono cursor-pointer border-r border-[#1e1e1e] transition-colors flex-shrink-0 ${
                     isActive
                       ? 'bg-[#1e1e1e] text-white border-t-2 border-t-primary font-semibold'
                       : 'text-neutral-400 bg-[#2d2d2d] hover:bg-[#1e1e1e]/60 hover:text-neutral-200'
                   }`}
                 >
                   {getFileIcon(file.name)}
+                  {folder && (
+                    <span className="text-[10px] text-neutral-400 font-normal">
+                      {folder.name}/
+                    </span>
+                  )}
                   <span>{file.name}</span>
                   {file.isDeletable && (
                     <button
                       onClick={(e) => handleDeleteFile(e, file.id)}
-                      className="hover:text-red-400 p-0.5 rounded"
+                      className="hover:text-red-400 p-0.5 rounded ml-1"
                       title="Close file"
                     >
                       <X className="w-2.5 h-2.5" />
@@ -1276,15 +1834,42 @@ export default function CodeEditorPage() {
 
             {/* TAB 3: CUSTOM STDIN */}
             {activeTab === 'stdin' && (
-              <div className="h-full p-3 flex flex-col">
-                <p className="text-[11px] text-neutral-400 mb-2">
-                  Provide custom standard input for programs taking <code className="text-primary font-mono">cin &gt;&gt;</code>, <code className="text-primary font-mono">scanf()</code>, or <code className="text-primary font-mono">input()</code>:
-                </p>
+              <div className="h-full p-3 flex flex-col space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap pb-1 border-b border-neutral-800/60">
+                  <div className="text-[11px] text-neutral-400 leading-tight">
+                    {activeFile.language === 'javascript' && (
+                      <span>In JS, use <code className="text-primary font-mono font-bold">readline()</code>, <code className="text-primary font-mono font-bold">prompt()</code>, or <code className="text-primary font-mono font-bold">input()</code></span>
+                    )}
+                    {activeFile.language === 'python' && (
+                      <span>In Python, use <code className="text-primary font-mono font-bold">input()</code></span>
+                    )}
+                    {activeFile.language === 'cpp' && (
+                      <span>In C++, use <code className="text-primary font-mono font-bold">cin &gt;&gt;</code> or <code className="text-primary font-mono font-bold">getline()</code></span>
+                    )}
+                    {activeFile.language === 'c' && (
+                      <span>In C, use <code className="text-primary font-mono font-bold">scanf()</code> or <code className="text-primary font-mono font-bold">fgets()</code></span>
+                    )}
+                    {activeFile.language === 'go' && (
+                      <span>In Go, use <code className="text-primary font-mono font-bold">fmt.Scan(&amp;var)</code></span>
+                    )}
+                    {activeFile.language === 'rust' && (
+                      <span>In Rust, use <code className="text-primary font-mono font-bold">io::stdin().read_line()</code></span>
+                    )}
+                  </div>
+                  <button
+                    onClick={handleLoadInputExample}
+                    type="button"
+                    className="text-[10px] text-primary hover:text-orange-400 bg-primary/10 hover:bg-primary/20 px-2 py-0.5 rounded border border-primary/30 transition-all font-medium flex items-center space-x-1 flex-shrink-0 cursor-pointer"
+                    title="Insert sample code demonstrating reading standard input"
+                  >
+                    <span>Insert Example Code</span>
+                  </button>
+                </div>
                 <textarea
                   value={stdin}
                   onChange={(e) => setStdin(e.target.value)}
-                  placeholder="Enter input values here..."
-                  className="flex-1 w-full bg-neutral-900 border border-neutral-800 rounded-xl p-3 text-xs text-neutral-200 font-mono focus:outline-none focus:ring-1 focus:ring-primary focus:border-transparent resize-none placeholder:text-neutral-600"
+                  placeholder={`Enter standard input here...\nExample:\nSabbir\n42`}
+                  className="flex-1 w-full bg-neutral-900 border border-neutral-800 rounded-xl p-3 text-xs text-neutral-200 font-mono focus:outline-none focus:ring-1 focus:ring-primary focus:border-transparent resize-none placeholder:text-neutral-600 leading-relaxed"
                 />
               </div>
             )}
