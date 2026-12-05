@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useRef, useState, useEffect, useCallback } from 'react';
+import { extractYouTubeId } from '@/lib/utils';
 import {
   Play,
   Pause,
@@ -445,11 +446,9 @@ export function VideoPlayer({
 
   // Detect if streamUrl is a YouTube link
   const youtubeEmbedUrl = React.useMemo(() => {
-    if (!streamUrl) return null;
-    const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|\&v=)([^#\&\?]*).*/;
-    const match = streamUrl.match(regExp);
-    return match && match[2].length === 11
-      ? `https://www.youtube-nocookie.com/embed/${match[2]}?autoplay=1&rel=0&modestbranding=1`
+    const ytId = extractYouTubeId(streamUrl);
+    return ytId
+      ? `https://www.youtube-nocookie.com/embed/${ytId}?autoplay=1&rel=0&modestbranding=1`
       : null;
   }, [streamUrl]);
 

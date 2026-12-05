@@ -35,3 +35,11 @@ export function getMediaUrl(path?: string | null): string {
   const cleanPath = path.startsWith('/') ? path : `/${path}`;
   return `${backendBase}${cleanPath}`;
 }
+
+export function extractYouTubeId(url?: string | null): string | null {
+  if (!url) return null;
+  const regExp =
+    /^.*(?:youtu\.be\/|v\/|u\/\w\/|embed\/|shorts\/|live\/|watch\?v=|&v=)([^#&?]{11}).*/;
+  const match = url.trim().match(regExp);
+  return match ? match[1] : null;
+}

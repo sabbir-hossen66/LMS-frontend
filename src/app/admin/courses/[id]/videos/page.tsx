@@ -6,7 +6,7 @@ import { useParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/lib/api-client';
 import { Course, Video } from '@/types';
-import { formatDuration, getMediaUrl } from '@/lib/utils';
+import { formatDuration, getMediaUrl, extractYouTubeId } from '@/lib/utils';
 import { useAuth } from '@/context/auth-context';
 import {
   ChevronLeft,
@@ -50,7 +50,7 @@ export default function CourseVideosManagementPage() {
   const [detectedMime, setDetectedMime] = useState<string>('video/mp4');
 
   // Video source mode: FILE upload or external URL (YouTube/Vimeo/Cloud MP4)
-  const [videoSourceType, setVideoSourceType] = useState<'FILE' | 'URL'>('FILE');
+  const [videoSourceType, setVideoSourceType] = useState<'FILE' | 'URL'>('URL');
   const [externalUrl, setExternalUrl] = useState('');
   const [customDurationMinutes, setCustomDurationMinutes] = useState('10');
 
@@ -475,14 +475,37 @@ export default function CourseVideosManagementPage() {
                   type="text"
                   value={externalUrl}
                   onChange={(e) => {
-                    setExternalUrl(e.target.value);
-                    if (!videoTitle && e.target.value) {
+                    const val = e.target.value;
+                    setExternalUrl(val);
+                    const ytId = extractYouTubeId(val);
+                    if (ytId && (!videoThumbnailUrl || videoThumbnailUrl.includes('img.youtube.com'))) {
+                      setVideoThumbnailUrl(`https://img.youtube.com/vi/${ytId}/hqdefault.jpg`);
+                    }
+                    if (!videoTitle && val) {
                       setVideoTitle('Lesson Video');
                     }
                   }}
-                  placeholder="https://www.youtube.com/watch?v=... or https://.../video.mp4"
+                  placeholder="https://www.youtube.com/watch?v=... or https://youtu.be/..."
                   className="w-full px-3 py-2 rounded-xl border border-border bg-background text-xs focus:ring-2 focus:ring-primary"
                 />
+                {extractYouTubeId(externalUrl) && (
+                  <div className="mt-2 p-2 rounded-xl border border-emerald-500/30 bg-emerald-500/5 flex items-center space-x-2.5">
+                    <img
+                      src={`https://img.youtube.com/vi/${extractYouTubeId(externalUrl)}/hqdefault.jpg`}
+                      alt="YouTube thumbnail"
+                      className="w-16 h-10 object-cover rounded-lg border border-border flex-shrink-0"
+                    />
+                    <div className="text-[11px] leading-tight">
+                      <p className="font-semibold text-emerald-500 flex items-center space-x-1">
+                        <CheckCircle className="w-3.5 h-3.5" />
+                        <span>YouTube Video Detected</span>
+                      </p>
+                      <p className="text-muted-foreground mt-0.5">
+                        Auto-thumbnail &amp; watermarked embed player ready.
+                      </p>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div>
