@@ -33,6 +33,8 @@ export default function CourseVideosManagementPage() {
   const { user } = useAuth();
 
   const [isUploading, setIsUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number>(0);
+  const [uploadStatusText, setUploadStatusText] = useState<string>('');
   const [uploadError, setUploadError] = useState<string | null>(null);
 
   // New video metadata form
@@ -115,17 +117,79 @@ export default function CourseVideosManagementPage() {
     }
 
     setIsUploading(true);
+    setUploadProgress(0);
+    setUploadStatusText('Preparing upload...');
     setUploadError(null);
 
-    const formData = new FormData();
-    formData.append('file', file);
+    const CHUNK_SIZE = 4 * 1024 * 1024; // 4MB chunks to bypass proxy timeouts
+    const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
+    const uploadId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    const totalMB = (file.size / (1024 * 1024)).toFixed(1);
 
     try {
-      const res = await apiClient.post('/videos/upload', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      });
+      let finalResult: { storageKey: string; duration: number; mimeType: string } | null = null;
 
-      const { storageKey, duration, mimeType } = res.data.data;
+      for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
+        const start = chunkIndex * CHUNK_SIZE;
+        const end = Math.min(file.size, start + CHUNK_SIZE);
+        const chunkBlob = file.slice(start, end);
+
+        const uploadedMB = (end / (1024 * 1024)).toFixed(1);
+        setUploadStatusText(`Uploading ${uploadedMB} MB / ${totalMB} MB (Part ${chunkIndex + 1}/${totalChunks})`);
+
+        const formData = new FormData();
+        formData.append('file', chunkBlob, file.name);
+        formData.append('uploadId', uploadId);
+        formData.append('chunkIndex', String(chunkIndex));
+        formData.append('totalChunks', String(totalChunks));
+        formData.append('originalName', file.name);
+        formData.append('mimeType', file.type || 'video/mp4');
+
+        // Retry each chunk up to 2 times on transient network issues
+        let resData: any = null;
+        let lastErr: any = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            const res = await apiClient.post('/videos/upload-chunk', formData, {
+              headers: { 'Content-Type': 'multipart/form-data' },
+              timeout: 60000,
+              onUploadProgress: (progressEvent) => {
+                if (progressEvent.total) {
+                  const chunkFraction = progressEvent.loaded / progressEvent.total;
+                  const overall = Math.min(
+                    99,
+                    Math.round(((chunkIndex + chunkFraction) / totalChunks) * 100),
+                  );
+                  setUploadProgress(overall);
+                }
+              },
+            });
+            resData = res.data.data;
+            lastErr = null;
+            break;
+          } catch (chunkErr: any) {
+            lastErr = chunkErr;
+            if (chunkErr?.response?.status && chunkErr.response.status < 500) {
+              throw chunkErr; // Don't retry 4xx validation/auth errors
+            }
+          }
+        }
+
+        if (lastErr) {
+          throw lastErr;
+        }
+
+        if (resData?.completed) {
+          finalResult = resData;
+          setUploadProgress(100);
+        }
+      }
+
+      if (!finalResult?.storageKey) {
+        throw new Error('Upload finished without returning a storageKey');
+      }
+
+      const { storageKey, duration, mimeType } = finalResult;
       setUploadedStorageKey(storageKey);
       if (duration && duration > 0) {
         setDetectedDuration(duration);
@@ -139,6 +203,7 @@ export default function CourseVideosManagementPage() {
       setUploadError(typeof msg === 'string' ? msg : JSON.stringify(msg));
     } finally {
       setIsUploading(false);
+      setUploadStatusText('');
     }
   };
 
@@ -355,10 +420,21 @@ export default function CourseVideosManagementPage() {
                 className="w-full text-xs text-muted-foreground file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-primary file:text-primary-foreground hover:file:opacity-90 cursor-pointer"
               />
               {isUploading && (
-                <p className="text-xs text-primary mt-2 flex items-center space-x-1.5">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Streaming file to server...</span>
-                </p>
+                <div className="mt-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between text-xs text-primary font-medium">
+                    <span className="flex items-center space-x-1.5">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>{uploadStatusText || 'Uploading video...'}</span>
+                    </span>
+                    <span className="font-mono font-bold">{uploadProgress}%</span>
+                  </div>
+                  <div className="w-full h-1.5 bg-muted rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-primary transition-all duration-200"
+                      style={{ width: `${uploadProgress}%` }}
+                    />
+                  </div>
+                </div>
               )}
               {uploadedStorageKey && (
                 <div className="mt-2.5 p-3 rounded-xl border border-border bg-muted/40 space-y-2">
