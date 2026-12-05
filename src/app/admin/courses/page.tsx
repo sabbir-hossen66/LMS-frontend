@@ -39,6 +39,24 @@ export default function AdminCoursesPage() {
   const [thumbnail, setThumbnail] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isCleaningStorage, setIsCleaningStorage] = useState(false);
+  const [storageMsg, setStorageMsg] = useState<string | null>(null);
+
+  const handleCleanupStorage = async () => {
+    setIsCleaningStorage(true);
+    setStorageMsg(null);
+    try {
+      const res = await apiClient.post('/admin/storage-cleanup');
+      const data = res.data.data;
+      setStorageMsg(
+        `Cleaned ${data.deletedCount} unused file(s), freed ${data.freedMB} MB (Used: ${data.remainingMB} MB)`,
+      );
+    } catch (err: any) {
+      setStorageMsg(err.response?.data?.message || 'Storage cleanup failed');
+    } finally {
+      setIsCleaningStorage(false);
+    }
+  };
 
   // Fetch all courses (admin view)
   const { data: coursesData, isLoading } = useQuery({
@@ -149,14 +167,39 @@ export default function AdminCoursesPage() {
           </p>
         </div>
 
-        <button
-          onClick={openCreateModal}
-          className="flex items-center space-x-2 px-4 py-2.5 rounded-xl bg-primary text-primary-foreground font-semibold text-sm shadow hover:opacity-90 transition-opacity"
-        >
-          <Plus className="w-4 h-4" />
-          <span>New Course</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            onClick={handleCleanupStorage}
+            disabled={isCleaningStorage}
+            className="flex items-center space-x-2 px-3.5 py-2.5 rounded-xl border border-border bg-card hover:bg-muted text-foreground font-semibold text-xs shadow-sm transition-colors disabled:opacity-50"
+            title="Remove unused/orphaned files from Railway storage"
+          >
+            {isCleaningStorage ? (
+              <Loader2 className="w-4 h-4 animate-spin text-primary" />
+            ) : (
+              <Trash2 className="w-4 h-4 text-orange-500" />
+            )}
+            <span>{isCleaningStorage ? 'Cleaning...' : 'Clean Unused Storage'}</span>
+          </button>
+
+          <button
+            onClick={openCreateModal}
+            className="flex items-center space-x-2 px-4 py-2.5 rounded-xl bg-primary text-primary-foreground font-semibold text-sm shadow hover:opacity-90 transition-opacity"
+          >
+            <Plus className="w-4 h-4" />
+            <span>New Course</span>
+          </button>
+        </div>
       </div>
+
+      {storageMsg && (
+        <div className="mb-6 p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-500 text-xs font-semibold flex items-center justify-between">
+          <span>{storageMsg}</span>
+          <button onClick={() => setStorageMsg(null)} className="hover:opacity-75">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Courses Table / Cards */}
       {isLoading ? (
