@@ -129,7 +129,7 @@ export default function CourseDetailPage() {
                 alt={activeVideo?.title || course.title}
                 onError={(e) => {
                   const target = e.currentTarget;
-                  const fallbackUrl = `https://lms-backend-production-40b7da73.up.railway.app${rawThumbnail.startsWith('/') ? rawThumbnail : '/' + rawThumbnail}`;
+                  const fallbackUrl = `https://lms-backend-h7qx.onrender.com${rawThumbnail.startsWith('/') ? rawThumbnail : '/' + rawThumbnail}`;
                   if (target.src !== fallbackUrl) {
                     target.src = fallbackUrl;
                   }

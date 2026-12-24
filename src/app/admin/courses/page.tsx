@@ -226,7 +226,7 @@ export default function AdminCoursesPage() {
                     alt={c.title}
                     onError={(e) => {
                       const target = e.currentTarget;
-                      const fallback = `https://lms-backend-production-40b7da73.up.railway.app${c.thumbnail?.startsWith('/') ? c.thumbnail : '/' + c.thumbnail}`;
+                      const fallback = `https://lms-backend-h7qx.onrender.com${c.thumbnail?.startsWith('/') ? c.thumbnail : '/' + c.thumbnail}`;
                       if (target.src !== fallback) {
                         target.src = fallback;
                       }
@@ -453,7 +453,7 @@ export default function AdminCoursesPage() {
                         alt="Thumbnail Preview"
                         onError={(e) => {
                           const target = e.currentTarget;
-                          const fallback = `https://lms-backend-production-40b7da73.up.railway.app${thumbnail?.startsWith('/') ? thumbnail : '/' + thumbnail}`;
+                          const fallback = `https://lms-backend-h7qx.onrender.com${thumbnail?.startsWith('/') ? thumbnail : '/' + thumbnail}`;
                           if (target.src !== fallback) {
                             target.src = fallback;
                           }
