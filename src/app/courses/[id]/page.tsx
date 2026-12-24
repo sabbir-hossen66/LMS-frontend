@@ -132,6 +132,8 @@ export default function CourseDetailPage() {
                   const fallbackUrl = `https://lms-backend-h7qx.onrender.com${rawThumbnail.startsWith('/') ? rawThumbnail : '/' + rawThumbnail}`;
                   if (target.src !== fallbackUrl) {
                     target.src = fallbackUrl;
+                  } else {
+                    target.style.display = 'none';
                   }
                 }}
                 className="w-full h-full object-cover opacity-85 group-hover:scale-105 transition-transform duration-500"
