@@ -8,6 +8,7 @@ import { apiClient } from '@/lib/api-client';
 import { Course, Video } from '@/types';
 import { formatDuration, getMediaUrl, extractYouTubeId } from '@/lib/utils';
 import { useAuth } from '@/context/auth-context';
+import toast, { Toaster } from 'react-hot-toast';
 import {
   ChevronLeft,
   Upload,
@@ -65,6 +66,10 @@ export default function CourseVideosManagementPage() {
   const [isUploadingEditThumb, setIsUploadingEditThumb] = useState(false);
   const [editIsFreePreview, setEditIsFreePreview] = useState(false);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
+
+  // Delete confirmation modal state
+  const [deletingVideo, setDeletingVideo] = useState<Video | null>(null);
+  const [isDeletingVideo, setIsDeletingVideo] = useState(false);
   const [isCreatingVideo, setIsCreatingVideo] = useState(false);
 
   // Fetch course details
@@ -258,13 +263,19 @@ export default function CourseVideosManagementPage() {
     }
   };
 
-  const handleDeleteVideo = async (videoId: string) => {
-    if (!confirm('Are you sure you want to delete this video?')) return;
+  const confirmDeleteVideo = async () => {
+    if (!deletingVideo || isDeletingVideo) return;
+    setIsDeletingVideo(true);
+    const toastId = toast.loading(`Deleting "${deletingVideo.title}"...`);
     try {
-      await apiClient.delete(`/videos/${videoId}`);
+      await apiClient.delete(`/videos/${deletingVideo.id}`);
       await queryClient.invalidateQueries({ queryKey: ['course-videos-admin', courseId] });
+      toast.success(`"${deletingVideo.title}" deleted successfully!`, { id: toastId });
+      setDeletingVideo(null);
     } catch (err: any) {
-      alert(err.response?.data?.message || 'Failed to delete video');
+      toast.error(err.response?.data?.message || 'Failed to delete video', { id: toastId });
+    } finally {
+      setIsDeletingVideo(false);
     }
   };
 
@@ -343,6 +354,7 @@ export default function CourseVideosManagementPage() {
 
   return (
     <div className="container mx-auto px-4 py-10 max-w-5xl">
+      <Toaster position="top-right" />
       <div className="mb-6">
         <Link
           href="/admin/courses"
@@ -745,7 +757,8 @@ export default function CourseVideosManagementPage() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleDeleteVideo(vid.id)}
+                          onClick={() => setDeletingVideo(vid)}
+                          title="Delete Lesson"
                           className="p-1.5 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg transition-colors"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -923,6 +936,73 @@ export default function CourseVideosManagementPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Lesson Confirmation Modal */}
+      {deletingVideo && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-card border border-border rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex items-start justify-between">
+              <div className="flex items-center space-x-3">
+                <div className="w-10 h-10 rounded-xl bg-destructive/10 border border-destructive/20 flex items-center justify-center flex-shrink-0">
+                  <Trash2 className="w-5 h-5 text-destructive" />
+                </div>
+                <div>
+                  <h2 className="text-base font-bold text-foreground">Delete Video Lesson?</h2>
+                  <p className="text-xs text-muted-foreground">This action cannot be undone.</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isDeletingVideo}
+                onClick={() => setDeletingVideo(null)}
+                className="p-1 rounded-lg hover:bg-muted text-muted-foreground disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-muted/50 border border-border space-y-1">
+              <p className="text-xs font-semibold text-foreground truncate">{deletingVideo.title}</p>
+              <p className="text-[11px] text-muted-foreground truncate">
+                {deletingVideo.moduleName || 'Module 1: Introduction'} • {formatDuration(deletingVideo.duration || 0)}
+              </p>
+            </div>
+
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              Are you sure you want to permanently remove this lesson and its watch progress data from this course?
+            </p>
+
+            <div className="flex items-center justify-end space-x-2.5 pt-2 border-t border-border">
+              <button
+                type="button"
+                disabled={isDeletingVideo}
+                onClick={() => setDeletingVideo(null)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold hover:bg-muted text-foreground transition-colors disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingVideo}
+                onClick={confirmDeleteVideo}
+                className="px-4 py-2 rounded-xl bg-destructive text-destructive-foreground text-xs font-semibold hover:opacity-90 transition-opacity flex items-center space-x-2 disabled:opacity-60"
+              >
+                {isDeletingVideo ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Deleting...</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete Lesson</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </div>
       )}
