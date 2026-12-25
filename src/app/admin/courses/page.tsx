@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/lib/api-client';
 import { Course, CourseStatus } from '@/types';
-import { formatPrice, getMediaUrl } from '@/lib/utils';
+import { formatPrice, getMediaUrl, compressImageFile } from '@/lib/utils';
 import { useAuth } from '@/context/auth-context';
 import toast, { Toaster } from 'react-hot-toast';
 import {
@@ -436,15 +436,20 @@ export default function AdminCoursesPage() {
                     onChange={async (e) => {
                       const file = e.target.files?.[0];
                       if (!file) return;
-                      const formData = new FormData();
-                      formData.append('file', file);
+                      const toastId = toast.loading('Optimizing & uploading thumbnail...');
                       try {
+                        const optimized = await compressImageFile(file);
+                        const formData = new FormData();
+                        formData.append('file', optimized);
                         const res = await apiClient.post('/courses/upload-thumbnail', formData, {
                           headers: { 'Content-Type': 'multipart/form-data' },
                         });
                         setThumbnail(res.data.data.thumbnailUrl);
+                        toast.success('Thumbnail ready! Click Save Course.', { id: toastId });
                       } catch (err: any) {
-                        alert(err.response?.data?.message || 'Failed to upload thumbnail');
+                        toast.error(err.response?.data?.message || 'Failed to upload thumbnail', {
+                          id: toastId,
+                        });
                       }
                     }}
                     className="w-full text-xs text-muted-foreground file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-primary file:text-primary-foreground hover:file:opacity-90 cursor-pointer"
